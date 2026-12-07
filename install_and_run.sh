@@ -71,16 +71,25 @@ if [[ -x "$EXE_PATH" && "${REBUILD:-0}" != "1" ]]; then
 else
     echo "[3/4] Configuring & building Strata CUDA engine..."
     rm -rf "$REPO_ROOT/build-strata-q4lite"
-    if [[ -x "/usr/local/cuda-12.4/bin/nvcc" ]]; then
-        NVCC_BIN="/usr/local/cuda-12.4/bin/nvcc"
-    elif command -v nvcc >/dev/null 2>&1; then
+    if command -v nvcc >/dev/null 2>&1; then
         NVCC_BIN="$(command -v nvcc)"
+    elif [[ -x "/usr/local/cuda/bin/nvcc" ]]; then
+        NVCC_BIN="/usr/local/cuda/bin/nvcc"
+    elif [[ -x "/usr/local/cuda-12.4/bin/nvcc" ]]; then
+        NVCC_BIN="/usr/local/cuda-12.4/bin/nvcc"
     else
         echo "Error: nvcc (CUDA toolkit) not found in PATH or /usr/local/cuda*" >&2
         exit 1
     fi
 
-    if [[ -x "/usr/bin/g++-11" ]]; then
+    CUDA_VER="$("$NVCC_BIN" --version | sed -n 's/.*release \([0-9][0-9]*\.[0-9][0-9]*\).*/\1/p' | head -n1)"
+    CUDA_MAJOR="${CUDA_VER%%.*}"
+
+    # For CUDA 12.x on older Ubuntu, prefer gcc-11/12; for CUDA 13+ (e.g. DGX Spark), use system default gcc/g++
+    if [[ "$CUDA_MAJOR" -ge 13 ]]; then
+        CC_BIN="$(command -v gcc)"
+        CXX_BIN="$(command -v g++)"
+    elif [[ -x "/usr/bin/g++-11" ]]; then
         CC_BIN="/usr/bin/gcc-11"
         CXX_BIN="/usr/bin/g++-11"
     elif [[ -x "/usr/bin/g++-12" ]]; then
@@ -91,14 +100,29 @@ else
         CXX_BIN="$(command -v g++)"
     fi
 
-    CUDA_ARCH="$(nvidia-smi --query-gpu=compute_cap --format=csv,noheader 2>/dev/null | head -n1 | tr -d '.' || echo "89")"
+    CUDA_ARCH="$(nvidia-smi --query-gpu=compute_cap --format=csv,noheader 2>/dev/null | head -n1 | tr -d '. ' || echo "89")"
     [[ -z "$CUDA_ARCH" ]] && CUDA_ARCH="89"
+
+    # Format CMAKE_CUDA_ARCHITECTURES (DGX Spark GB10 sm_121 / Blackwell sm_120/100 use real+virtual PTX)
+    if [[ "$CUDA_ARCH" -ge 100 ]]; then
+        CMAKE_ARCH_STR="${CUDA_ARCH}-real;${CUDA_ARCH}-virtual"
+    else
+        CMAKE_ARCH_STR="$CUDA_ARCH"
+    fi
+
+    EXTRA_CMAKE_FLAGS=()
+    HOST_ARCH="$(uname -m)"
+    if [[ "$HOST_ARCH" == "aarch64" || "$HOST_ARCH" == "arm64" ]]; then
+        echo "  Detected ARM64 ($HOST_ARCH, e.g. NVIDIA DGX Spark Grace-Blackwell / GH200): enabling STRATA_PORTABLE=ON"
+        EXTRA_CMAKE_FLAGS+=(-DSTRATA_PORTABLE=ON -DSTRATA_Q6K_EXPERTS=ON)
+    fi
 
     GEN_ARGS=()
     if command -v ninja >/dev/null 2>&1; then
         GEN_ARGS=(-G Ninja)
     fi
 
+    echo "  Building for GPU compute_cap=$CUDA_ARCH (CMAKE_CUDA_ARCHITECTURES=$CMAKE_ARCH_STR, CUDA=$CUDA_VER, host=$HOST_ARCH)"
     cmake -S "$REPO_ROOT/strata-src/engine" -B "$REPO_ROOT/build-strata-q4lite" "${GEN_ARGS[@]}" \
         -DCMAKE_BUILD_TYPE=Release \
         -DCMAKE_C_COMPILER="$CC_BIN" \
@@ -108,8 +132,9 @@ else
         -DSTRATA_ENABLE_CUDA=ON \
         -DSTRATA_NATIVE_EXPERTS=ON \
         -DSTRATA_BUILD_TESTS=OFF \
-        -DCMAKE_CUDA_ARCHITECTURES="$CUDA_ARCH" \
-        -DSTRATA_GEOMETRY=q4_lite
+        -DCMAKE_CUDA_ARCHITECTURES="$CMAKE_ARCH_STR" \
+        -DSTRATA_GEOMETRY=q4_lite \
+        "${EXTRA_CMAKE_FLAGS[@]}"
     cmake --build "$REPO_ROOT/build-strata-q4lite" --target strata -j "$JOBS"
 fi
 

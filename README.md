@@ -11,14 +11,13 @@
 
 ## 一、 一键克隆、安装、配置模型与启动服务
 
-在任意配有 RTX 4090（或 Ada/Ampere/Hopper GPU）的 Linux 服务器上，只需执行以下命令：
+支持 **RTX 4090 / 3090 / 5090**、**NVIDIA DGX Spark (Grace Blackwell GB10, `aarch64`, `sm_121`, 128 GB 统一内存)** 以及 **DGX A100 / A800 / H100 / H800 / B200 (`sm_80` / `sm_90` / `sm_100`)** 全系列 Linux 服务器。只需执行以下命令：
 
 ```bash
 git clone https://github.com/yhz5613813/qwen4-strata-turbo.git
 cd qwen4-strata-turbo
 
-# 一键编译 CUDA 引擎 + 自动下载/转换 Qwen4-UD-IQ4_XS 与 DFlash2 模型 + 启动 OpenAI API 服务
-# （默认自动选择最空闲 GPU，监听 0.0.0.0:18095，默认开启 low 思考模式与中文草稿词表）
+# 一键自动探测架构 (x86_64 / aarch64 DGX Spark, sm_80/89/90/100/120/121) -> 编译 CUDA 引擎 -> 下载/打包模型 -> 启动服务
 bash install_and_run.sh
 ```
 

@@ -10,24 +10,52 @@ import urllib.request
 from pathlib import Path
 
 
-def detect_best_gpu() -> int:
+def detect_gpu_info(requested_gpu: str) -> tuple[int, str, int]:
+    """Returns (gpu_id, compute_cap_str, total_vram_mib). Handles DGX Spark UMA ([N/A] VRAM) and multi-GPU DGX nodes."""
     try:
         out = subprocess.check_output(
-            ["nvidia-smi", "--query-gpu=index,memory.free", "--format=csv,noheader,nounits"],
+            ["nvidia-smi", "--query-gpu=index,memory.free,memory.total,compute_cap,name", "--format=csv,noheader,nounits"],
             text=True,
         ).strip()
-        best_gpu = 0
-        best_free = -1
+        rows = []
         for line in out.splitlines():
             parts = [p.strip() for p in line.split(",")]
-            if len(parts) == 2:
-                idx, free_mib = int(parts[0]), int(parts[1])
-                if free_mib > best_free:
-                    best_free = free_mib
-                    best_gpu = idx
-        return best_gpu
+            if len(parts) >= 4:
+                idx = int(parts[0])
+                # On DGX Spark (GB10 UMA), memory.free / memory.total may report [N/A]
+                try:
+                    free_mib = int(float(parts[1]))
+                except ValueError:
+                    free_mib = 128000
+                try:
+                    tot_mib = int(float(parts[2]))
+                except ValueError:
+                    tot_mib = 128000
+                cc = parts[3].replace(".", "").strip() or "89"
+                rows.append((idx, free_mib, tot_mib, cc))
+        if not rows:
+            return (0 if requested_gpu.lower() == "auto" else int(requested_gpu)), "89", 24564
+        if requested_gpu.lower() == "auto":
+            best = max(rows, key=lambda x: x[1])
+            return best[0], best[3], best[2]
+        target = int(requested_gpu)
+        for r in rows:
+            if r[0] == target:
+                return r[0], r[3], r[2]
+        return target, rows[0][3], rows[0][2]
     except Exception:
-        return 0
+        return (0 if requested_gpu.lower() == "auto" else int(requested_gpu)), "89", 24564
+
+
+def detect_cuda_lib_dirs() -> list[str]:
+    candidates = [
+        "/usr/local/cuda/targets/sbsa-linux/lib",
+        "/usr/local/cuda/lib64",
+        "/usr/local/cuda-12.4/targets/x86_64-linux/lib",
+        "/usr/local/cuda/targets/x86_64-linux/lib",
+    ]
+    found = [p for p in candidates if Path(p).is_dir()]
+    return found if found else ["/usr/local/cuda/lib64"]
 
 
 def pick_hf_endpoint() -> str:
@@ -84,9 +112,9 @@ def main() -> int:
     models_dir.mkdir(parents=True, exist_ok=True)
 
     exe_path = Path(args.exe).resolve() if args.exe else (repo_root / "build-strata-q4lite" / "strata").resolve()
-    gpu_id = detect_best_gpu() if str(args.gpu).lower() == "auto" else int(args.gpu)
+    gpu_id, cc_str, total_vram_mib = detect_gpu_info(str(args.gpu))
 
-    print(f"=== Preparing Qwen4-35B-A3B UD-IQ4_XS + DFlash2 in {models_dir} ===")
+    print(f"=== Preparing Qwen4-35B-A3B UD-IQ4_XS + DFlash2 in {models_dir} (GPU {gpu_id}, sm_{cc_str}, VRAM ~{total_vram_mib} MiB) ===")
 
     # 1. Download GGUF shards if missing
     shard1 = models_dir / "UD-IQ4_XS" / "Qwen4-35B-A3B-UD-IQ4_XS-00001-of-00002.gguf"
@@ -150,9 +178,7 @@ def main() -> int:
         )
 
     vocab_file = control_root / "data" / ("draft_vocab_en.bin" if args.vocab == "en" else "draft_vocab.bin")
-    cuda_lib = "/usr/local/cuda-12.4/targets/x86_64-linux/lib"
-    if not Path(cuda_lib).is_dir():
-        cuda_lib = "/usr/local/cuda/targets/x86_64-linux/lib"
+    cuda_lib_dirs = detect_cuda_lib_dirs()
 
     env_cfg = {
         "STRATA_NO_ARENA_THP": "1",
@@ -160,7 +186,6 @@ def main() -> int:
         "STRATA_EMBED_VRAM": "1",
         "STRATA_DF2_GEMM_TC": "1",
         "STRATA_QFUSE": "1",
-        "STRATA_SMALL_UNR": "3",
         "STRATA_DF_PLE": "1",
         "STRATA_PLE_BATCH": "1",
         "STRATA_GU_NT512": "1",
@@ -169,6 +194,14 @@ def main() -> int:
         "STRATA_SPEC_FIXED": "1",
         "STRATA_SPEC_FIXED_TABLE": "4.8,4.9,5.1,5.4,5.8,6.2,6.6,7.0,7.5,8.0,8.5,9.0",
     }
+    # On DGX Spark (GB10, sm_121), keep STRATA_SM121_PERF=1 and do not force STRATA_SMALL_UNR=3 (per sm120_series.hpp kGb10SmallUnr=false)
+    if cc_str == "121":
+        env_cfg["STRATA_SM121_PERF"] = "1"
+        env_cfg["STRATA_PF_FUSED"] = "1"
+        env_cfg["STRATA_HC_UPMIX"] = "1"
+        env_cfg["STRATA_SIDE_MIXER"] = "2"
+    else:
+        env_cfg["STRATA_SMALL_UNR"] = "3"
     engine_args = [
         "--pack", str(pack_dir),
         "--native", str(trunk_gguf),
@@ -199,7 +232,7 @@ def main() -> int:
         "model_name": "qwen4-35b-a3b-ud-iq4_xs",
         "arch": qwen4_family.ARCH,
         "log": str(repo_root / "strata_engine.log"),
-        "lib_dirs": [cuda_lib],
+        "lib_dirs": cuda_lib_dirs,
         "port": args.port,
         "host": args.host,
         "gpu": gpu_id,
