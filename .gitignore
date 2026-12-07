@@ -1,0 +1,26 @@
+# Build artifacts
+build-strata-q4lite/
+build/
+CMakeCache.txt
+CMakeFiles/
+
+# Python cache
+__pycache__/
+*.py[cod]
+*.egg-info/
+.venv/
+
+# Large model weights & runtime packs (auto-downloaded / built by install_and_run.sh)
+models/
+UD-IQ4_XS/
+dflash2-qwen4/
+pack-UD-IQ4_XS/
+*.gguf
+*.pack
+*.safetensors
+expert-profile-*.bin
+
+# Runtime logs & generated local configs
+*.log
+strata_cfg_*.json
+benchmark_results.json
