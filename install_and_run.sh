@@ -12,7 +12,8 @@ GPU_ID="auto"
 PORT=18095
 HOST="0.0.0.0"
 MODELS_DIR=""
-VOCAB="en"
+VOCAB="cjk"
+EFFORT="low"
 PYTHON_BIN=""
 JOBS="$(nproc 2>/dev/null || echo 8)"
 
@@ -27,9 +28,10 @@ while [[ $# -gt 0 ]]; do
         --host)         HOST="$2"; shift 2 ;;
         --models-dir)   MODELS_DIR="$2"; shift 2 ;;
         --vocab)        VOCAB="$2"; shift 2 ;;
+        --effort)       EFFORT="$2"; shift 2 ;;
         --python)       PYTHON_BIN="$2"; shift 2 ;;
         -h|--help)
-            echo "Usage: bash install_and_run.sh [--serve|--bench|--install-only] [--gpu auto|0..7] [--port 18095] [--models-dir DIR] [--vocab en|cjk]"
+            echo "Usage: bash install_and_run.sh [--serve|--bench|--install-only] [--gpu auto|0..7] [--port 18095] [--models-dir DIR] [--vocab cjk|en] [--effort low|high|off]"
             exit 0
             ;;
         *)
@@ -120,6 +122,7 @@ PREP_ARGS=(
     --port "$PORT"
     --host "$HOST"
     --vocab "$VOCAB"
+    --effort "$EFFORT"
 )
 if [[ -n "$MODELS_DIR" ]]; then
     PREP_ARGS+=(--models-dir "$MODELS_DIR")

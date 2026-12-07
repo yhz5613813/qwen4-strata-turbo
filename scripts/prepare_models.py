@@ -64,7 +64,8 @@ def main() -> int:
     ap.add_argument("--gpu", default="auto")
     ap.add_argument("--port", type=int, default=18095)
     ap.add_argument("--host", default="0.0.0.0")
-    ap.add_argument("--vocab", choices=["en", "cjk"], default="en")
+    ap.add_argument("--vocab", choices=["en", "cjk"], default="cjk")
+    ap.add_argument("--effort", choices=["off", "low", "high", "xhigh"], default="low")
     args = ap.parse_args()
 
     repo_root = Path(args.repo_root).resolve()
@@ -214,7 +215,7 @@ def main() -> int:
             "--lookup-chain", "8",
         ],
         "env": env_cfg,
-        **qwen4_family.effort_keys("off"),
+        **qwen4_family.effort_keys(args.effort),
     }
     cfg_path = repo_root / "strata_cfg_final_opt.json"
     cfg_path.write_text(json.dumps(cfg, indent=2), encoding="utf-8")
