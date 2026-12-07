@@ -21,6 +21,7 @@ while [[ $# -gt 0 ]]; do
         --serve)        MODE="serve"; shift ;;
         --bench)        MODE="bench"; shift ;;
         --install-only) MODE="install-only"; shift ;;
+        --rebuild)      REBUILD=1; shift ;;
         --gpu)          GPU_ID="$2"; shift 2 ;;
         --port)         PORT="$2"; shift 2 ;;
         --host)         HOST="$2"; shift 2 ;;
@@ -63,11 +64,11 @@ echo "[2/4] Verifying C++/CUDA source patches..."
 
 # 3. Compile Strata CUDA engine (q4_lite geometry)
 EXE_PATH="$REPO_ROOT/build-strata-q4lite/strata"
-if [[ -x "$EXE_PATH" ]]; then
-    echo "[3/4] Strata binary already built: $EXE_PATH (skipping full rebuild; run ninja -C build-strata-q4lite if modified)"
-    cmake --build "$REPO_ROOT/build-strata-q4lite" --target strata -j "$JOBS"
+if [[ -x "$EXE_PATH" && "${REBUILD:-0}" != "1" ]]; then
+    echo "[3/4] Strata binary already built: $EXE_PATH (skipping build; pass --rebuild to recompile)"
 else
     echo "[3/4] Configuring & building Strata CUDA engine..."
+    rm -rf "$REPO_ROOT/build-strata-q4lite"
     if [[ -x "/usr/local/cuda-12.4/bin/nvcc" ]]; then
         NVCC_BIN="/usr/local/cuda-12.4/bin/nvcc"
     elif command -v nvcc >/dev/null 2>&1; then
